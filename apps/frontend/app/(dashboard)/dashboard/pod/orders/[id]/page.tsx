@@ -113,7 +113,7 @@ function DetailView({ id }: { id: string }) {
             </Badge>
           )}
           <PodOrderStatusBadge status={order.status} cancellationInitiator={order.cancellationInitiator} />
-          {canSync && <OrderDetailSyncButton orderId={order.id} />}
+          {canSync && <OrderDetailSyncButton orderId={order.id} currentStatus={order.status} />}
         </div>
       </div>
 

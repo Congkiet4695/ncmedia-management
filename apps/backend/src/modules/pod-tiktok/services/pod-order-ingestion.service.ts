@@ -98,10 +98,14 @@ export class PodOrderIngestionService {
       const existing = snapshots.get(item.tiktokOrderId);
       if (!existing) {
         toCreate.push(item);
-      } else if (ctx.force || this.hasChanged(item, existing)) {
+        continue;
+      }
+      const decision = ctx.force ? 'FORCED' : this.compare(item, existing);
+      if (decision === 'NEWER' || decision === 'CONTENT_CHANGED' || decision === 'FORCED') {
         toUpdate.push({ mapped: item, existing });
       } else {
         toSkip.push(item.tiktokOrderId);
+        this.logSkip(item, existing, ctx, decision);
       }
     }
 
@@ -178,13 +182,57 @@ export class PodOrderIngestionService {
   // ---------------------------------------------------------------------------
 
   /**
-   * Có thay đổi thật sự hay không.
+   * So bản TikTok vừa trả với bản đang lưu.
    * `update_time` là tín hiệu chính (tài liệu khuyến nghị dùng để tối ưu sync);
    * hash là lưới an toàn cho trường hợp TikTok đổi nội dung mà không bump `update_time`.
+   *
+   * 🔴 `update_time` CŨ HƠN bản đang lưu ⇒ `STALE`, KHÔNG ghi — kể cả khi hash khác. Trước đây
+   * nhánh hash áp cả cho bản cũ hơn, nên một bản chụp trễ (Search API của TikTok chậm chỉ mục so với
+   * Get Order Detail, hay một trang đã kéo từ trước) ghi đè trạng thái MỚI bằng trạng thái CŨ
+   * (vd CANCELLED → ON_HOLD). Chỉ `force` (ghi đè tường minh của admin) mới bỏ qua luật này.
    */
-  private hasChanged(mapped: MappedOrder, existing: ExistingOrderSnapshot): boolean {
-    if (mapped.tiktokUpdateTime > existing.tiktokUpdateTime) return true;
-    return mapped.payloadHash !== existing.payloadHash;
+  private compare(
+    mapped: MappedOrder,
+    existing: ExistingOrderSnapshot,
+  ): 'NEWER' | 'CONTENT_CHANGED' | 'UNCHANGED' | 'STALE' {
+    if (mapped.tiktokUpdateTime > existing.tiktokUpdateTime) return 'NEWER';
+    if (mapped.tiktokUpdateTime < existing.tiktokUpdateTime) return 'STALE';
+    return mapped.payloadHash !== existing.payloadHash ? 'CONTENT_CHANGED' : 'UNCHANGED';
+  }
+
+  /**
+   * Vì sao một đơn KHÔNG được ghi — để trả lời được "đã bấm Sync mà trạng thái không đổi".
+   * Đồng bộ thủ công (ít đơn, người dùng đang chờ) ⇒ mức `log`; cron (hàng nghìn đơn) ⇒ `debug`,
+   * riêng `STALE` luôn `warn` vì đó là bản chụp lệch thời gian đáng để ý.
+   * Chỉ mã đơn / mã trạng thái / mốc thời gian — KHÔNG có dữ liệu người mua hay token.
+   */
+  private logSkip(
+    mapped: MappedOrder,
+    existing: ExistingOrderSnapshot,
+    ctx: IngestionContext,
+    reason: 'UNCHANGED' | 'STALE',
+  ): void {
+    const entry = {
+      module: 'pod-tiktok',
+      operation: 'ORDER_SYNC',
+      organizationId: ctx.organizationId,
+      accountId: ctx.accountId,
+      shopId: ctx.shopId,
+      tiktokOrderId: mapped.tiktokOrderId,
+      tiktokStatus: mapped.data.status,
+      storedStatus: existing.status,
+      tiktokUpdateTime: mapped.tiktokUpdateTime.toString(),
+      storedUpdateTime: existing.tiktokUpdateTime.toString(),
+      source: ctx.source,
+      result: reason === 'STALE' ? 'SKIPPED_STALE' : 'SKIPPED_UNCHANGED',
+      msg:
+        reason === 'STALE'
+          ? 'Bỏ qua bản TikTok CŨ HƠN bản đang lưu — không ghi đè trạng thái mới bằng trạng thái cũ'
+          : 'TikTok trả đúng dữ liệu đang lưu — không có gì để cập nhật',
+    };
+    if (reason === 'STALE') this.logger.warn(entry);
+    else if (ctx.source === 'MANUAL') this.logger.log(entry);
+    else this.logger.debug(entry);
   }
 
   /**
@@ -367,6 +415,11 @@ export class PodOrderIngestionService {
     ]);
     const existing = snapshots.get(mapped.tiktokOrderId);
     if (!existing) return false;
+    // Tiến trình thắng đã ghi bản MỚI hơn ⇒ không ghi đè ngược (cùng luật với nhánh so sánh chính).
+    if (!ctx.force && this.compare(mapped, existing) === 'STALE') {
+      this.logSkip(mapped, existing, ctx, 'STALE');
+      return true;
+    }
 
     const itemHashes = await this.repo.findItemHashesByOrderIds([existing.id]);
     await this.prisma.$transaction((tx) =>

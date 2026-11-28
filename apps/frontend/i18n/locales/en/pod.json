@@ -1750,6 +1750,7 @@
       "syncOrdersMany": "Sync {{count}} orders",
       "syncOrdersHint": "Re-pull the selected orders from TikTok (status, shipping, items). Does NOT sync the print facility status.",
       "syncOrderDone": "Order synced from TikTok",
+      "syncOrderUnchanged": "TikTok still reports this order as {{status}} — nothing changed",
       "syncOrdersDoneMany": "{{count}} orders synced from TikTok",
       "syncOrdersSummary": "{{updated}} updated · {{unchanged}} unchanged",
       "syncOrdersPartial": "{{succeeded}} of {{total}} orders synced, {{failed}} failed",

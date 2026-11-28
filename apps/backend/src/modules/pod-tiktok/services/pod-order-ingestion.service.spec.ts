@@ -573,6 +573,19 @@ describe('PodOrderIngestionService — Compare Logic', () => {
       expect(outbox.enqueueInTransaction).not.toHaveBeenCalled();
     });
 
+    it('🔴 Case 6b — chỉ ghi ĐÚNG đơn TikTok trả về: đơn khác trong lô không bị đổi trạng thái', async () => {
+      const other = buildOrder('other-order', 1000, { status: 'AWAITING_SHIPMENT' });
+      repo.findSnapshotsByTiktokOrderIds.mockResolvedValue(
+        new Map([...snapshotOf(before()), ...snapshotOf(other)]),
+      );
+
+      const result = await service.ingestBatch([cancelled('SELLER'), other], CTX);
+
+      expect(result).toEqual(expect.objectContaining({ updated: 1, skipped: 1 }));
+      expect(repo.updateOrder).toHaveBeenCalledTimes(1);
+      expect(repo.touchLastSynced).toHaveBeenCalledWith(['other-order'], ORG_ID, expect.any(Date));
+    });
+
     it('🔴 Case 6 — chỉ ghi dữ liệu ĐƠN TikTok: không có trường fulfillment / nhà cung cấp / base cost trong bản ghi', async () => {
       repo.findSnapshotsByTiktokOrderIds.mockResolvedValue(snapshotOf(before()));
 
@@ -583,6 +596,115 @@ describe('PodOrderIngestionService — Compare Logic', () => {
       expect(
         keys.filter((key) => /providerOrder|baseCost|fulfillmentStatus|fulfillmentId|fulfillmentAccount/i.test(key)),
       ).toEqual([]);
+    });
+  });
+
+  describe('Đơn ON_HOLD (577716473747509358)', () => {
+    const ID = '577716473747509358';
+    // update_time thật của đơn trong DB: 1795835138 (2026-11-28T03:05:38Z).
+    const onHold = () => buildOrder(ID, 1795835138, { status: 'ON_HOLD' });
+
+    let logSpy: jest.SpyInstance;
+    let warnSpy: jest.SpyInstance;
+    beforeEach(() => {
+      logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      logSpy.mockRestore();
+      warnSpy.mockRestore();
+    });
+
+    const syncLog = (spy: jest.SpyInstance) =>
+      spy.mock.calls
+        .map((call: unknown[]) => call[0] as Record<string, unknown>)
+        .find((payload) => payload?.operation === 'ORDER_SYNC');
+
+    it('🔴 Case 1/4 — TikTok chuyển ON_HOLD → AWAITING_SHIPMENT (sync thủ công) ⇒ UPDATE, KHÔNG có luật giữ ON_HOLD', async () => {
+      repo.findSnapshotsByTiktokOrderIds.mockResolvedValue(snapshotOf(onHold()));
+
+      const result = await service.ingestBatch(
+        [buildOrder(ID, 1795836000, { status: 'AWAITING_SHIPMENT' })],
+        { ...CTX, source: 'MANUAL' },
+      );
+
+      expect(result.updated).toBe(1);
+      expect(callArg<Record<string, unknown>>(repo.updateOrder, 0, 1)).toBe('existing-uuid');
+      expect(callArg<Record<string, unknown>>(repo.updateOrder, 0, 2)).toEqual(
+        expect.objectContaining({ status: 'AWAITING_SHIPMENT', syncSource: 'MANUAL' }),
+      );
+    });
+
+    it('🔴 Case 2 — ON_HOLD → CANCELLED (buyer huỷ trong thời gian chờ) ⇒ UPDATE', async () => {
+      repo.findSnapshotsByTiktokOrderIds.mockResolvedValue(snapshotOf(onHold()));
+
+      await service.ingestBatch(
+        [buildOrder(ID, 1795836000, { status: 'CANCELLED', cancellation_initiator: 'BUYER' })],
+        CTX,
+      );
+
+      expect(callArg<Record<string, unknown>>(repo.updateOrder, 0, 2)).toEqual(
+        expect.objectContaining({ status: 'CANCELLED', cancellationInitiator: 'BUYER' }),
+      );
+    });
+
+    it('🔴 Case 7 — TikTok VẪN trả ON_HOLD, cùng update_time ⇒ SKIP và log rõ lý do (đúng dấu vết DB: sync_version 0, last_synced_at vẫn tăng)', async () => {
+      repo.findSnapshotsByTiktokOrderIds.mockResolvedValue(snapshotOf(onHold()));
+
+      const result = await service.ingestBatch([onHold()], { ...CTX, source: 'MANUAL' });
+
+      expect(result).toEqual(expect.objectContaining({ updated: 0, skipped: 1 }));
+      expect(repo.updateOrder).not.toHaveBeenCalled();
+      expect(repo.touchLastSynced).toHaveBeenCalledWith([ID], ORG_ID, expect.any(Date));
+      expect(syncLog(logSpy)).toEqual(
+        expect.objectContaining({
+          tiktokOrderId: ID,
+          tiktokStatus: 'ON_HOLD',
+          storedStatus: 'ON_HOLD',
+          result: 'SKIPPED_UNCHANGED',
+        }),
+      );
+    });
+
+    it('🔴 Case 5 — bản chụp CŨ HƠN (ON_HOLD) đến sau bản mới (AWAITING_SHIPMENT) ⇒ KHÔNG ghi đè ngược', async () => {
+      const newer = buildOrder(ID, 1795836000, { status: 'AWAITING_SHIPMENT' });
+      repo.findSnapshotsByTiktokOrderIds.mockResolvedValue(snapshotOf(newer));
+
+      // Hash khác (status khác) nhưng update_time cũ hơn — trước đây nhánh hash vẫn UPDATE.
+      const result = await service.ingestBatch([onHold()], CTX);
+
+      expect(result).toEqual(expect.objectContaining({ updated: 0, skipped: 1 }));
+      expect(repo.updateOrder).not.toHaveBeenCalled();
+      expect(syncLog(warnSpy)).toEqual(
+        expect.objectContaining({
+          tiktokStatus: 'ON_HOLD',
+          storedStatus: 'AWAITING_SHIPMENT',
+          result: 'SKIPPED_STALE',
+        }),
+      );
+    });
+
+    it('Case 5 — race INSERT: bên thắng đã ghi bản mới hơn ⇒ bên thua không ghi đè ngược', async () => {
+      const newer = buildOrder(ID, 1795836000, { status: 'AWAITING_SHIPMENT' });
+      repo.findSnapshotsByTiktokOrderIds
+        .mockResolvedValueOnce(new Map())
+        .mockResolvedValueOnce(snapshotOf(newer));
+      repo.createOrder.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'x' }),
+      );
+
+      await service.ingestBatch([onHold()], CTX);
+
+      expect(repo.updateOrder).not.toHaveBeenCalled();
+    });
+
+    it('force = true (ghi đè tường minh của admin) vẫn ghi kể cả bản cũ hơn — giữ hành vi API đã công bố', async () => {
+      const newer = buildOrder(ID, 1795836000, { status: 'AWAITING_SHIPMENT' });
+      repo.findSnapshotsByTiktokOrderIds.mockResolvedValue(snapshotOf(newer));
+
+      const result = await service.ingestBatch([onHold()], { ...CTX, force: true });
+
+      expect(result.updated).toBe(1);
     });
   });
 });

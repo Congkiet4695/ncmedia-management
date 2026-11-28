@@ -1750,6 +1750,7 @@
       "syncOrdersMany": "Đồng bộ {{count}} đơn",
       "syncOrdersHint": "Kéo lại các đơn đang chọn từ TikTok (trạng thái, vận chuyển, sản phẩm). KHÔNG đồng bộ trạng thái xưởng in.",
       "syncOrderDone": "Đã đồng bộ đơn từ TikTok",
+      "syncOrderUnchanged": "TikTok vẫn trả trạng thái {{status}} — không có thay đổi",
       "syncOrdersDoneMany": "Đã đồng bộ {{count}} đơn từ TikTok",
       "syncOrdersSummary": "{{updated}} có thay đổi · {{unchanged}} không đổi",
       "syncOrdersPartial": "Đồng bộ được {{succeeded}}/{{total}} đơn, {{failed}} đơn lỗi",

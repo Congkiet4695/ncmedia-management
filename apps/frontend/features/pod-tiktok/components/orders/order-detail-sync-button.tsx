@@ -6,6 +6,8 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useApiError } from '@/hooks/use-api-error';
 import { useSyncSelectedPodOrders } from '../../hooks/use-pod-orders';
+import type { PodOrderStatus } from '../../order-types';
+import { usePodOrderStatusLabel } from '../pod-order-status-badge';
 
 /**
  * "Sync Order" ở trang chi tiết đơn — kéo lại ĐÚNG đơn này từ TikTok.
@@ -14,9 +16,17 @@ import { useSyncSelectedPodOrders } from '../../hooks/use-pod-orders';
  * backend tự kiểm tổ chức + phạm vi shop, ghi qua cửa ingest duy nhất (idempotent). Thành công ⇒
  * mutation làm mới mọi query đơn (gồm chi tiết này) nên trạng thái mới hiện ngay.
  */
-export function OrderDetailSyncButton({ orderId }: { orderId: string }) {
+export function OrderDetailSyncButton({
+  orderId,
+  currentStatus,
+}: {
+  orderId: string;
+  /** Trạng thái đang hiển thị — nêu rõ trong thông báo khi TikTok trả về y nguyên. */
+  currentStatus: PodOrderStatus;
+}) {
   const { t } = useTranslation('pod');
   const translateApiError = useApiError();
+  const statusLabel = usePodOrderStatusLabel();
   const sync = useSyncSelectedPodOrders();
 
   const run = async (): Promise<void> => {
@@ -25,7 +35,13 @@ export function OrderDetailSyncButton({ orderId }: { orderId: string }) {
       const result = await sync.mutateAsync([orderId]);
       const item = result.results[0];
       if (item?.status === 'SYNCED') {
-        toast.success(t('orders.actions.syncOrderDone'));
+        // Gọi TikTok thành công nhưng dữ liệu trùng bản đang lưu ⇒ nói rõ, đừng để người dùng
+        // tưởng đồng bộ "không chạy" (đúng tình huống đơn kẹt ON_HOLD vì TikTok vẫn báo ON_HOLD).
+        if (result.unchanged > 0) {
+          toast.info(t('orders.actions.syncOrderUnchanged', { status: statusLabel(currentStatus) }));
+        } else {
+          toast.success(t('orders.actions.syncOrderDone'));
+        }
         return;
       }
       toast.error(t('orders.actions.syncOrdersFailed'), {
