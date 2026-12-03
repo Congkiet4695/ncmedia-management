@@ -87,7 +87,7 @@ export function HoldShopsDialog({
   filters: DashboardFilters;
 }) {
   const { t } = useTranslation('dashboard');
-  const { formatCurrency } = useLocaleFormat();
+  const { formatCurrency, formatDateTime } = useLocaleFormat();
   const [page, setPage] = useState(1);
   const query = useDashboardHoldShops({ ...filters, page, limit: PAGE_SIZE }, open);
   const data = query.data;
@@ -126,6 +126,7 @@ export function HoldShopsDialog({
                 <TableHead>{t('dialog.shop')}</TableHead>
                 <TableHead>{t('dialog.sellerEmployee')}</TableHead>
                 <TableHead className="text-right">{t('holdShops.amount', { currency: currency ?? '—' })}</TableHead>
+                <TableHead className="whitespace-nowrap">{t('holdShops.syncedAt')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -136,6 +137,13 @@ export function HoldShopsDialog({
                   <SellerEmployeeCell row={row} />
                   <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums text-primary">
                     {currency ? formatCurrency(row.amount, currency) : '—'}
+                  </TableCell>
+                  <TableCell
+                    className={`whitespace-nowrap text-xs ${row.stale ? 'text-warning' : 'text-muted-foreground'}`}
+                    title={row.stale ? t('holdShops.staleHint') : undefined}
+                  >
+                    {row.syncedAt ? formatDateTime(row.syncedAt) : '—'}
+                    {row.stale && <span className="ml-1 font-medium">· {t('holdShops.stale')}</span>}
                   </TableCell>
                 </TableRow>
               ))}

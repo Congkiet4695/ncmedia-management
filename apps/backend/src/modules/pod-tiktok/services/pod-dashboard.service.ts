@@ -30,6 +30,7 @@ import {
   type DashboardDayRange,
 } from '../shared/dashboard-metrics';
 import { labelCostOf } from '../shared/label-cost';
+import { HOLD_SNAPSHOT_STALE_MS } from '../constants/tiktok.constants';
 import { ORDER_STATUS_GROUP_KEYS } from '../shared/order-status-groups';
 import { DEFAULT_BUSINESS_TIMEZONE } from '../../../common/time/business-time';
 import { resolveDateRange } from '../utils/date-range.util';
@@ -134,10 +135,16 @@ export class PodDashboardService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const result = await this.repo.holdShops(filter, { page, limit });
+    const staleBefore = Date.now() - HOLD_SNAPSHOT_STALE_MS;
     return {
       currency: filter.currency || null,
       totalAmount: money(result.totalAmount),
-      items: result.items.map((row) => ({ ...row, amount: money(row.amount) })),
+      items: result.items.map((row) => ({
+        ...row,
+        amount: money(row.amount),
+        syncedAt: row.syncedAt ? row.syncedAt.toISOString() : null,
+        stale: !row.syncedAt || row.syncedAt.getTime() < staleBefore,
+      })),
       meta: { total: result.total, page, limit, totalPages: Math.ceil(result.total / limit) },
     };
   }

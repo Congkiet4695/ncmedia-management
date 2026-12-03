@@ -171,7 +171,18 @@ export interface DashboardHoldShopPage {
   currency: string | null;
   /** Σ hold mọi shop (mọi trang) — bằng số trên thẻ. */
   totalAmount: number;
-  items: Array<DashboardShopSeller & { shopId: string; shopName: string | null; accountName: string | null; amount: number }>;
+  items: Array<
+    DashboardShopSeller & {
+      shopId: string;
+      shopName: string | null;
+      accountName: string | null;
+      amount: number;
+      /** Thời điểm ảnh chụp hold của shop được đồng bộ từ TikTok (ISO). */
+      syncedAt: string | null;
+      /** Ảnh chụp cũ hơn 24 giờ — số có thể đã khác Seller Center. */
+      stale: boolean;
+    }
+  >;
   meta: PaginationMeta;
 }
 

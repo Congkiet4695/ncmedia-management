@@ -75,6 +75,11 @@ export interface HoldShopRow extends ShopSellerEmployee {
   shopName: string | null;
   accountName: string | null;
   amount: string;
+  /**
+   * Lần đồng bộ gần nhất ghi được ảnh chụp hold của shop = MAX(`fetched_at`) các giao dịch đang tính
+   * (lượt đọc đủ mọi trang đặt cùng một mốc cho cả ảnh chụp).
+   */
+  syncedAt: Date | null;
 }
 /** Một shop trong popup Trạng thái shop — CÙNG điều kiện với `shopStatuses`. */
 export interface ShopListRow extends ShopSellerEmployee {
@@ -277,20 +282,21 @@ export class PodDashboardRepository {
           shop_name: string | null;
           account_name: string | null;
           amount: Prisma.Decimal | null;
+          synced_at: Date | null;
           total_rows: bigint;
           total_amount: Prisma.Decimal | null;
         }
       >
     >(Prisma.sql`
       WITH h AS (
-        SELECT u.shop_id, COALESCE(SUM(u.est_settlement_amount), 0) AS amount
+        SELECT u.shop_id, COALESCE(SUM(u.est_settlement_amount), 0) AS amount, MAX(u.fetched_at) AS synced_at
           FROM pod_tiktok_unsettled_transactions u
          WHERE u.organization_id = ${filter.organizationId}::uuid
            AND u.deleted_at IS NULL
            AND ${this.scope(filter, 'u')}
          GROUP BY u.shop_id
       )
-      SELECT h.shop_id, s.name AS shop_name, a.account_name, h.amount,
+      SELECT h.shop_id, s.name AS shop_name, a.account_name, h.amount, h.synced_at,
              ${SELLER_EMPLOYEE_COLUMNS},
              COUNT(*) OVER ()::bigint AS total_rows,
              SUM(h.amount) OVER ()    AS total_amount
@@ -306,6 +312,7 @@ export class PodDashboardRepository {
         shopName: row.shop_name,
         accountName: row.account_name,
         amount: dec(row.amount),
+        syncedAt: row.synced_at,
         ...sellerEmployeeOf(row),
       })),
       total: Number(rows[0]?.total_rows ?? 0),

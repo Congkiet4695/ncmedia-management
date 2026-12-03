@@ -11,6 +11,7 @@ import { TiktokHttpService } from './clients/tiktok-http.service';
 import { TiktokOrderClient } from './clients/tiktok-order.client';
 import { TiktokSignatureService } from './clients/tiktok-signature.service';
 import { DistributedLockService } from './infra/distributed-lock.service';
+import { PayoutSyncRotationService } from './infra/payout-sync-rotation.service';
 import { PodOrderMapper } from './mappers/pod-order.mapper';
 import { PodOrderResponseMapper } from './mappers/pod-order-response.mapper';
 import { PodPayoutMapper } from './mappers/pod-payout.mapper';
@@ -139,6 +140,7 @@ import { TiktokEncryptionService } from './services/tiktok-encryption.service';
     TiktokApiClient,
     TiktokOrderClient,
     DistributedLockService,
+    PayoutSyncRotationService,
   ],
   exports: [
     // 🔴 Phạm vi shop: mọi module POD khác import PodTiktokModule để dùng lại ĐÚNG một

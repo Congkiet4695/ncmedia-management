@@ -1,6 +1,8 @@
 import { ConfigService } from '@nestjs/config';
 import { PodSyncPhase, PodSyncStatus, PodSyncTrigger } from '@prisma/client';
 import { DistributedLockService } from '../infra/distributed-lock.service';
+import { PayoutSyncRotationService } from '../infra/payout-sync-rotation.service';
+import type { RedisService } from '../../../redis/redis.service';
 import { PodShopSyncStatusRepository } from '../repositories/pod-shop-sync-status.repository';
 import { PodTiktokAccountRepository } from '../repositories/pod-tiktok-account.repository';
 import { PodOrderSyncService, ShopSyncOutcome } from './pod-order-sync.service';
@@ -65,6 +67,9 @@ describe('PodSyncOrchestratorService — Scheduler Flow', () => {
   let syncService: { syncShop: jest.Mock };
   let payoutSyncService: { syncShop: jest.Mock };
   let lock: { acquire: jest.Mock; release: jest.Mock };
+  /** Redis giả trong bộ nhớ — PayoutSyncRotationService THẬT chạy trên đó. */
+  let redisStore: Map<string, string>;
+  let redisClient: { mget: jest.Mock; set: jest.Mock };
 
   beforeEach(() => {
     config = { get: jest.fn((key: string, fallback?: unknown) => CONFIG_VALUES[key] ?? fallback) };
@@ -83,6 +88,15 @@ describe('PodSyncOrchestratorService — Scheduler Flow', () => {
       release: jest.fn().mockResolvedValue(undefined),
     };
 
+    redisStore = new Map();
+    redisClient = {
+      mget: jest.fn((keys: string[]) => Promise.resolve(keys.map((key) => redisStore.get(key) ?? null))),
+      set: jest.fn((key: string, value: string) => {
+        redisStore.set(key, value);
+        return Promise.resolve('OK');
+      }),
+    };
+
     service = new PodSyncOrchestratorService(
       config as unknown as ConfigService,
       accountRepo as unknown as PodTiktokAccountRepository,
@@ -90,7 +104,66 @@ describe('PodSyncOrchestratorService — Scheduler Flow', () => {
       syncService as unknown as PodOrderSyncService,
       payoutSyncService as unknown as PodPayoutSyncService,
       lock as unknown as DistributedLockService,
+      new PayoutSyncRotationService({ client: redisClient } as unknown as RedisService),
     );
+  });
+
+  describe('🔴 Payout xoay vòng — shop cuối danh sách không bị bỏ đói (On hold cũ nhiều tuần)', () => {
+    const payoutOrder = (): string[] =>
+      payoutSyncService.syncShop.mock.calls.map((call: unknown[]) => (call[0] as { id: string }).id);
+
+    it('shop chưa từng thử chạy trước, rồi tới shop thử lâu nhất', async () => {
+      accountRepo.listShopsForSync.mockResolvedValue([shop('a', 'o1'), shop('b', 'o1'), shop('c', 'o1')]);
+      redisStore.set(`${PayoutSyncRotationService.KEY_PREFIX}a`, '3000');
+      redisStore.set(`${PayoutSyncRotationService.KEY_PREFIX}b`, '1000');
+
+      await service.runAll();
+
+      expect(payoutOrder()).toEqual(['c', 'b', 'a']);
+    });
+
+    it('chạm deadline ⇒ lượt sau bắt đầu từ các shop CHƯA tới lượt (không lặp lại đầu danh sách)', async () => {
+      accountRepo.listShopsForSync.mockResolvedValue([shop('a', 'o1'), shop('b', 'o1'), shop('c', 'o1')]);
+      // Lượt 1: chỉ kịp chạy shop đầu tiên rồi hết giờ.
+      const realNow = Date.now.bind(Date);
+      let payoutsRun = 0;
+      payoutSyncService.syncShop.mockImplementation((target: { id: string }) => {
+        payoutsRun += 1;
+        return Promise.resolve({ shopId: target.id, ok: true });
+      });
+      const nowSpy = jest
+        .spyOn(Date, 'now')
+        .mockImplementation(() => (payoutsRun >= 1 ? realNow() + 10 * 240_000 : realNow()));
+      await service.runAll();
+      nowSpy.mockRestore();
+      expect(payoutOrder()).toEqual(['a']);
+
+      payoutSyncService.syncShop.mockClear();
+      await service.runAll();
+      expect(payoutOrder()).toEqual(['b', 'c', 'a']);
+    });
+
+    it('shop payout lỗi vẫn được ghi mốc ⇒ không chiếm đầu hàng mãi', async () => {
+      accountRepo.listShopsForSync.mockResolvedValue([shop('a', 'o1'), shop('b', 'o1')]);
+      payoutSyncService.syncShop.mockImplementation((target: { id: string }) =>
+        target.id === 'a' ? Promise.reject(new Error('boom')) : Promise.resolve({ shopId: target.id, ok: true }),
+      );
+
+      await service.runAll();
+
+      expect(redisStore.has(`${PayoutSyncRotationService.KEY_PREFIX}a`)).toBe(true);
+      expect(redisStore.has(`${PayoutSyncRotationService.KEY_PREFIX}b`)).toBe(true);
+    });
+
+    it('Redis lỗi ⇒ giữ thứ tự mặc định, payout VẪN chạy (fail-soft)', async () => {
+      accountRepo.listShopsForSync.mockResolvedValue([shop('a', 'o1'), shop('b', 'o2')]);
+      redisClient.mget.mockRejectedValue(new Error('redis down'));
+      redisClient.set.mockRejectedValue(new Error('redis down'));
+
+      await expect(service.runAll()).resolves.toBeDefined();
+
+      expect(payoutOrder()).toEqual(['a', 'b']);
+    });
   });
 
   describe('Chống chạy trùng', () => {

@@ -176,6 +176,15 @@ export class DashboardHoldShopDto extends DashboardShopSellerDto {
   @ApiPropertyOptional({ nullable: true, type: String, description: 'Tên kết nối TikTok (TikTok Account).' })
   accountName!: string | null;
   @ApiProperty({ description: 'Σ est_settlement_amount chưa quyết toán của shop, đơn vị `currency`.' }) amount!: number;
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    format: 'date-time',
+    description: 'Thời điểm ảnh chụp hold của shop được đồng bộ từ TikTok (MAX fetched_at).',
+  })
+  syncedAt!: string | null;
+  @ApiProperty({ description: 'Ảnh chụp cũ hơn 24 giờ — số tiền có thể đã khác Seller Center.' })
+  stale!: boolean;
 }
 
 export class DashboardHoldShopPageDto {

@@ -66,8 +66,8 @@ function build(overrides: Partial<Record<keyof PodDashboardRepository, jest.Mock
     earliestActivityDay: jest.fn().mockResolvedValue('2025-01-23'),
     holdShops: jest.fn().mockResolvedValue({
       items: [
-        { shopId: 'shop-1', shopName: 'Shop 1', accountName: 'Acc 1', amount: '12000.004', sellerId: 'e-1', sellerName: 'Trang', sellerEmail: 't@x' },
-        { shopId: 'shop-2', shopName: 'Shop 2', accountName: 'Acc 1', amount: '305.246', sellerId: null, sellerName: null, sellerEmail: null },
+        { shopId: 'shop-1', shopName: 'Shop 1', accountName: 'Acc 1', amount: '12000.004', syncedAt: new Date(Date.now() - 60_000), sellerId: 'e-1', sellerName: 'Trang', sellerEmail: 't@x' },
+        { shopId: 'shop-2', shopName: 'Shop 2', accountName: 'Acc 1', amount: '305.246', syncedAt: new Date(Date.now() - 4 * 86_400_000), sellerId: null, sellerName: null, sellerEmail: null },
       ],
       total: 43,
       totalAmount: '12305.25',
@@ -480,6 +480,21 @@ describe('PodDashboardService — popup thẻ tổng quan', () => {
     expect((repo.holdShops.mock.calls[0] as unknown[])[1]).toEqual({ page: 1, limit: 20 });
     expect(result).toMatchObject({ currency: 'USD', totalAmount: 12305.25, meta: { total: 43, page: 1, limit: 20, totalPages: 3 } });
     expect(result.items.map((item) => item.amount)).toEqual([12000, 305.25]);
+  });
+
+  it('🔴 Hold theo shop: nêu thời điểm ảnh chụp + đánh dấu shop chưa cập nhật > 24h (không giấu số cũ)', async () => {
+    const { service, repo } = build();
+    const result = await service.holdShops(ORG, ADMIN, {});
+    expect(result.items.map((item) => item.stale)).toEqual([false, true]);
+    expect(result.items[0].syncedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    repo.holdShops.mockResolvedValueOnce({
+      items: [{ shopId: 's', shopName: null, accountName: null, amount: '1', syncedAt: null, sellerId: null, sellerName: null, sellerEmail: null }],
+      total: 1,
+      totalAmount: '1',
+    });
+    const unknown = await service.holdShops(ORG, ADMIN, {});
+    expect(unknown.items[0]).toMatchObject({ syncedAt: null, stale: true });
   });
 
   it('Live / Die: truyền đúng trạng thái thật xuống DB, không tự map lại', async () => {

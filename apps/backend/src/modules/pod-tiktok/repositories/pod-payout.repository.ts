@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
+import { UNSETTLED_REPLACE_TX_OPTIONS } from '../constants/tiktok.constants';
 import {
   MappedPayment,
   MappedStatement,
@@ -328,7 +329,7 @@ export class PodPayoutRepository {
         updated: ids.filter((id) => existing.has(id)).length,
         removed,
       };
-    });
+    }, UNSETTLED_REPLACE_TX_OPTIONS);
   }
 
   /** Đánh dấu statement đã xử lý xong dù không có giao dịch nào (tránh kéo lại mãi). */

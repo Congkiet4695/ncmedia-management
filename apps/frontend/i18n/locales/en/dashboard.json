@@ -139,7 +139,10 @@
     "description": "Money TikTok has not settled yet, per shop — same source, scope and currency as the \"Total amount on hold\" card.",
     "summary": "{{count}} shop(s) · total",
     "amount": "Amount on hold ({{currency}})",
-    "empty": "No shop has money on hold."
+    "empty": "No shop has money on hold.",
+    "syncedAt": "Synced from TikTok",
+    "stale": "outdated",
+    "staleHint": "This shop's on-hold snapshot is older than 24 hours — the amount may differ from TikTok Seller Center until the next successful payout sync."
   },
   "shopList": {
     "open": "View {{status}} shops",

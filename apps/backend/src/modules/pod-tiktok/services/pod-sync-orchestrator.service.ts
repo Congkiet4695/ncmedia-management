@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PodShopSyncType, PodSyncTrigger } from '@prisma/client';
 import { DistributedLockService } from '../infra/distributed-lock.service';
+import { PayoutSyncRotationService } from '../infra/payout-sync-rotation.service';
 import { PodTiktokAccountRepository } from '../repositories/pod-tiktok-account.repository';
 import { PodShopSyncStatusRepository } from '../repositories/pod-shop-sync-status.repository';
 import { PodOrderSyncService, ShopSyncOutcome, SyncShopTarget } from './pod-order-sync.service';
@@ -55,6 +56,7 @@ export class PodSyncOrchestratorService {
     private readonly syncService: PodOrderSyncService,
     private readonly payoutSyncService: PodPayoutSyncService,
     private readonly lock: DistributedLockService,
+    private readonly payoutRotation: PayoutSyncRotationService,
   ) {}
 
   /**
@@ -224,14 +226,23 @@ export class PodSyncOrchestratorService {
    *
    * Fail-soft tuyệt đối: lỗi payout KHÔNG được ảnh hưởng tới kết quả đồng bộ đơn —
    * đơn hàng là dữ liệu vận hành, payout chỉ phục vụ báo cáo.
+   *
+   * 🔴 Xoay vòng (LRU): shop chưa thử / thử lâu nhất chạy trước. Bắt đầu lại từ đầu danh sách cố định mỗi
+   * lượt làm các shop phía sau không bao giờ tới lượt ⇒ "On hold" của chúng đứng yên nhiều tuần.
    */
   private async runPayoutSync(shops: SyncShopTarget[], deadlineAt: number): Promise<void> {
     if (!this.config.get<boolean>('tiktok.payout.enabled', true)) return;
 
+    const queue = await this.payoutRotation.order(shops);
     let succeeded = 0;
     let failed = 0;
-    for (const shop of shops) {
-      if (Date.now() >= deadlineAt) break;
+    let skipped = 0;
+    for (const [index, shop] of queue.entries()) {
+      if (Date.now() >= deadlineAt) {
+        skipped = queue.length - index;
+        break;
+      }
+      await this.payoutRotation.markAttempted(shop.id);
       try {
         const outcome = await this.payoutSyncService.syncShop(shop, { deadlineAt });
         if (outcome.ok) succeeded += 1;
@@ -254,6 +265,7 @@ export class PodSyncOrchestratorService {
         operation: 'payout.sync',
         shopsSucceeded: succeeded,
         shopsFailed: failed,
+        shopsDeferred: skipped,
         msg: 'Hoàn tất đồng bộ payout trong lượt cron',
       });
     }

@@ -139,7 +139,10 @@
     "description": "Tiền TikTok chưa quyết toán theo từng shop — cùng nguồn, phạm vi và đơn vị tiền với thẻ \"Tổng tiền đang hold\".",
     "summary": "{{count}} shop · tổng",
     "amount": "Số tiền đang hold ({{currency}})",
-    "empty": "Không có shop nào đang hold tiền."
+    "empty": "Không có shop nào đang hold tiền.",
+    "syncedAt": "Đồng bộ từ TikTok",
+    "stale": "chưa cập nhật",
+    "staleHint": "Ảnh chụp hold của shop này cũ hơn 24 giờ — số tiền có thể khác TikTok Seller Center cho tới lượt đồng bộ payout thành công kế tiếp."
   },
   "shopList": {
     "open": "Xem danh sách shop {{status}}",

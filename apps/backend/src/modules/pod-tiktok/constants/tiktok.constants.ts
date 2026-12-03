@@ -113,6 +113,20 @@ export const TIKTOK_GET_UNSETTLED_TRANSACTIONS_PATH = '/finance/202507/orders/un
 export const TIKTOK_FINANCE_PAGE_SIZE_MAX = 100;
 
 /**
+ * Ảnh chụp "On hold" (`pod_tiktok_unsettled_transactions`) của một shop cũ hơn ngưỡng này ⇒ Dashboard đánh dấu
+ * "chưa cập nhật". Payout chạy xoay vòng mỗi lượt cron (5 phút) nên shop khoẻ được làm mới nhiều lần mỗi ngày;
+ * quá 24 giờ nghĩa là lượt đồng bộ payout của shop đang KHÔNG thành công.
+ */
+export const HOLD_SNAPSHOT_STALE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Transaction ghi ảnh chụp "On hold" của MỘT shop (upsert từng giao dịch + xoá mềm phần đã quyết toán).
+ * Mặc định của Prisma là 5 giây — quá sát với shop lớn (hơn 1.300 giao dịch chưa quyết toán, ~1,3 ms / upsert
+ * ngay cả trên DB cục bộ): hết giờ ⇒ cả transaction rollback, ảnh chụp cũ đứng yên mà không ai thấy.
+ */
+export const UNSETTLED_REPLACE_TX_OPTIONS = { timeout: 120_000, maxWait: 10_000 } as const;
+
+/**
  * Trạng thái chi trả TikTok trả về (Get Payments `status` / Get Statements `payment_status`).
  * 🔴 CHỈ có 3 giá trị — KHÔNG có `CANCELLED`. Giá trị lạ ⇒ log warn + bỏ qua bản ghi
  * thay vì đoán bừa (cùng nguyên tắc với order status — xem 07-risks R3.6).
